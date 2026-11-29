@@ -268,7 +268,7 @@ export default function Vulnerabilities() {
               style: {
                 textAlign: "left",
                 background: "rgba(230, 25, 46, 0.08)",
-                borderTop: "2px solid #e6192e",
+                borderTop: "2px solid #e11d38",
                 borderBottom: "1px solid rgba(230, 25, 46, 0.3)",
                 padding: "9px 14px",
               },
@@ -287,13 +287,13 @@ export default function Vulnerabilities() {
               }}
             >
               <Space size={10}>
-                <FileTextOutlined style={{ color: "#e6192e", fontSize: 15 }} />
+                <FileTextOutlined style={{ color: "#e11d38", fontSize: 15 }} />
                 <Text
                   strong
                   style={{
                     color: "#f0f2f5",
                     letterSpacing: "0.05em",
-                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+                    fontFamily: "var(--ar-font-mono)",
                   }}
                 >
                   ПИСЬМО: {record.source_document}
@@ -303,7 +303,7 @@ export default function Vulnerabilities() {
                 style={{
                   marginRight: 0,
                   background: "rgba(230, 25, 46, 0.14)",
-                  borderColor: "#e6192e",
+                  borderColor: "#e11d38",
                   color: "#f0f2f5",
                 }}
               >
@@ -325,7 +325,7 @@ export default function Vulnerabilities() {
         return (
           <Tag
             style={{
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+              fontFamily: "var(--ar-font-mono)",
               marginRight: 0,
               background: "rgba(255, 255, 255, 0.05)",
               borderColor: "#3a3e4d",
@@ -355,7 +355,7 @@ export default function Vulnerabilities() {
               <Tag
                 key={cve}
                 style={{
-                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+                  fontFamily: "var(--ar-font-mono)",
                   marginRight: 0,
                   background: "rgba(230, 25, 46, 0.12)",
                   borderColor: "rgba(230, 25, 46, 0.5)",
@@ -469,7 +469,7 @@ export default function Vulnerabilities() {
                 size="small"
                 icon={<StopOutlined />}
                 style={{
-                  color: alreadyNotRel ? "#e6192e" : "rgba(255, 255, 255, 0.5)",
+                  color: alreadyNotRel ? "#e11d38" : "rgba(255, 255, 255, 0.5)",
                 }}
                 onClick={() => handleMarkNotRelevant(record)}
               />
@@ -591,7 +591,7 @@ export default function Vulnerabilities() {
                   type="link"
                   size="small"
                   icon={<StopOutlined />}
-                  style={{ padding: 0, color: "#e6192e" }}
+                  style={{ padding: 0, color: "#e11d38" }}
                   onClick={() =>
                     form.setFieldsValue({
                       action_taken: NOT_RELEVANT_TEXT,

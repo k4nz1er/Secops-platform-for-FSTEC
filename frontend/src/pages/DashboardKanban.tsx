@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as echarts from "echarts";
 import {
   Button,
   Card,
@@ -85,6 +86,7 @@ interface DonutSlice {
   label: string;
   value: number;
   color: string;
+  colorEnd: string;
   percent: number;
 }
 
@@ -94,9 +96,11 @@ const LETTER_STATUS_OPTIONS = [
   { value: "Закрыто", label: "Закрыто" },
 ];
 
-const MONO_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+const MONO_FONT = "var(--ar-font-mono)";
 
 function BduDonutChart({ stats }: { stats: BduStats }) {
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const chartInstanceRef = useRef<echarts.ECharts | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   const slices: DonutSlice[] = useMemo(() => {
@@ -108,32 +112,155 @@ function BduDonutChart({ stats }: { stats: BduStats }) {
         label: "Закрыты / Выполнены",
         value: stats.closed,
         color: "#10b981",
+        colorEnd: "#059669",
         percent: pct(stats.closed),
       },
       {
         key: "in_progress",
         label: "В работе",
         value: stats.in_progress,
-        color: "#e6192e",
+        color: "#f42c47",
+        colorEnd: "#be123c",
         percent: pct(stats.in_progress),
       },
       {
         key: "not_relevant",
         label: "Не актуальны",
         value: stats.not_relevant,
-        color: "#6b7280",
+        color: "#64748b",
+        colorEnd: "#475569",
         percent: pct(stats.not_relevant),
       },
     ];
   }, [stats]);
 
-  const size = 196;
-  const strokeWidth = 24;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
+  useEffect(() => {
+    const el = chartContainerRef.current;
+    if (!el) return;
+
+    const chart = echarts.init(el, undefined, { renderer: "svg" });
+    chartInstanceRef.current = chart;
+
+    const resizeObserver = new ResizeObserver(() => {
+      chart.resize({ animation: { duration: 220 } });
+    });
+    resizeObserver.observe(el);
+
+    return () => {
+      resizeObserver.disconnect();
+      chart.dispose();
+      chartInstanceRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const chart = chartInstanceRef.current;
+    if (!chart) return;
+
+    const nonZeroSlices = slices.filter((s) => s.value > 0);
+    const hasData = nonZeroSlices.length > 0;
+
+    const option: echarts.EChartsOption = {
+      animation: true,
+      animationDuration: 650,
+      animationEasing: "cubicOut",
+      tooltip: {
+        show: hasData,
+        trigger: "item",
+        confine: true,
+        backgroundColor: "rgba(17, 19, 25, 0.96)",
+        borderColor: "rgba(255, 255, 255, 0.14)",
+        borderWidth: 1,
+        padding: [8, 12],
+        textStyle: {
+          color: "#eceff4",
+          fontFamily: "'IBM Plex Sans', sans-serif",
+          fontSize: 12.5,
+        },
+        formatter: "{b}<br/><span style='font-family:JetBrains Mono,monospace;font-weight:600'>{c}</span> ({d}%)",
+      },
+      series: [
+        {
+          name: "БДУ",
+          type: "pie",
+          radius: ["68%", "86%"],
+          center: ["50%", "50%"],
+          avoidLabelOverlap: false,
+          stillShowZeroSum: false,
+          label: { show: false },
+          labelLine: { show: false },
+          itemStyle: {
+            borderRadius: 6,
+            borderColor: "#111319",
+            borderWidth: hasData && nonZeroSlices.length > 1 ? 3 : 0,
+          },
+          emphasis: {
+            scale: true,
+            scaleSize: 5,
+            itemStyle: {
+              shadowBlur: 18,
+              shadowColor: "rgba(0, 0, 0, 0.55)",
+            },
+          },
+          data: hasData
+            ? nonZeroSlices.map((s) => ({
+                name: s.label,
+                value: s.value,
+                itemStyle: {
+                  color: new echarts.graphic.LinearGradient(0, 0, 1, 1, [
+                    { offset: 0, color: s.color },
+                    { offset: 1, color: s.colorEnd },
+                  ]),
+                },
+              }))
+            : [
+                {
+                  name: "Нет данных",
+                  value: 1,
+                  itemStyle: { color: "rgba(255, 255, 255, 0.06)" },
+                },
+              ],
+          silent: !hasData,
+        },
+      ],
+    };
+
+    chart.setOption(option, true);
+
+    chart.off("mouseover");
+    chart.off("mouseout");
+    chart.on("mouseover", (params) => {
+      const matched = slices.find((s) => s.label === params.name);
+      if (matched) setHoveredKey(matched.key);
+    });
+    chart.on("mouseout", () => {
+      setHoveredKey(null);
+    });
+  }, [slices]);
+
+  const handleLegendEnter = (slice: DonutSlice) => {
+    setHoveredKey(slice.key);
+    if (slice.value > 0) {
+      chartInstanceRef.current?.dispatchAction({
+        type: "highlight",
+        seriesIndex: 0,
+        name: slice.label,
+      });
+    }
+  };
+
+  const handleLegendLeave = (slice: DonutSlice) => {
+    setHoveredKey(null);
+    if (slice.value > 0) {
+      chartInstanceRef.current?.dispatchAction({
+        type: "downplay",
+        seriesIndex: 0,
+        name: slice.label,
+      });
+    }
+  };
 
   const activeSlice = slices.find((s) => s.key === hoveredKey) || null;
-  let cumulativeOffset = 0;
 
   return (
     <div
@@ -141,53 +268,12 @@ function BduDonutChart({ stats }: { stats: BduStats }) {
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        gap: 24,
+        gap: 28,
         flexWrap: "wrap",
       }}
     >
-      <div style={{ position: "relative", width: size, height: size, flexShrink: 0 }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            stroke="rgba(255, 255, 255, 0.07)"
-            strokeWidth={strokeWidth}
-          />
-          {stats.total > 0 &&
-            slices.map((slice) => {
-              if (slice.value <= 0) return null;
-              const segLen = (slice.value / stats.total) * circumference;
-              const gap = slices.filter((s) => s.value > 0).length > 1 ? 3 : 0;
-              const dashLen = Math.max(0, segLen - gap);
-              const dashOffset = -cumulativeOffset;
-              cumulativeOffset += segLen;
-              const isHovered = hoveredKey === slice.key;
-
-              return (
-                <circle
-                  key={slice.key}
-                  cx={size / 2}
-                  cy={size / 2}
-                  r={radius}
-                  fill="none"
-                  stroke={slice.color}
-                  strokeWidth={isHovered ? strokeWidth + 4 : strokeWidth}
-                  strokeDasharray={`${dashLen} ${circumference - dashLen}`}
-                  strokeDashoffset={dashOffset}
-                  transform={`rotate(-90 ${size / 2} ${size / 2})`}
-                  style={{
-                    cursor: "pointer",
-                    transition: "stroke-width 0.2s ease, opacity 0.2s ease",
-                    opacity: hoveredKey && !isHovered ? 0.4 : 1,
-                  }}
-                  onMouseEnter={() => setHoveredKey(slice.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                />
-              );
-            })}
-        </svg>
+      <div style={{ position: "relative", width: 204, height: 204, flexShrink: 0 }}>
+        <div ref={chartContainerRef} style={{ width: "100%", height: "100%" }} />
 
         <div
           style={{
@@ -199,59 +285,88 @@ function BduDonutChart({ stats }: { stats: BduStats }) {
             justifyContent: "center",
             pointerEvents: "none",
             textAlign: "center",
-            padding: "0 20px",
+            padding: "0 24px",
           }}
         >
           <span
             style={{
-              fontSize: 30,
+              fontSize: 32,
               fontWeight: 700,
-              lineHeight: 1.1,
+              lineHeight: 1.05,
               fontFamily: MONO_FONT,
-              color: activeSlice ? activeSlice.color : "#f0f2f5",
+              color: activeSlice ? activeSlice.color : "#eceff4",
+              transition: "color 0.2s ease",
             }}
           >
             {activeSlice ? activeSlice.value : stats.total}
           </span>
-          <Text type="secondary" style={{ fontSize: 11, letterSpacing: "0.08em", marginTop: 4 }}>
-            {activeSlice ? `${activeSlice.percent}%` : "ВСЕГО БДУ"}
+          <Text
+            type="secondary"
+            style={{
+              fontSize: 11.5,
+              marginTop: 5,
+              letterSpacing: "0.04em",
+              textTransform: "uppercase",
+            }}
+          >
+            {activeSlice ? `${activeSlice.percent}%` : "Всего БДУ"}
           </Text>
         </div>
       </div>
 
       <div style={{ flex: 1, minWidth: 220 }}>
-        <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        <Space direction="vertical" size={10} style={{ width: "100%" }}>
           {slices.map((slice) => {
             const isHovered = hoveredKey === slice.key;
             return (
               <div
                 key={slice.key}
-                onMouseEnter={() => setHoveredKey(slice.key)}
-                onMouseLeave={() => setHoveredKey(null)}
+                onMouseEnter={() => handleLegendEnter(slice)}
+                onMouseLeave={() => handleLegendLeave(slice)}
                 style={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  padding: "10px 12px",
+                  padding: "11px 14px",
+                  borderRadius: 8,
                   cursor: "pointer",
                   background: isHovered
                     ? "rgba(255, 255, 255, 0.06)"
-                    : "rgba(255, 255, 255, 0.02)",
+                    : "rgba(255, 255, 255, 0.025)",
                   border: `1px solid ${
-                    isHovered ? slice.color : "rgba(255, 255, 255, 0.08)"
+                    isHovered ? "rgba(255, 255, 255, 0.16)" : "rgba(255, 255, 255, 0.06)"
                   }`,
-                  borderLeft: `3px solid ${slice.color}`,
-                  transition: "all 0.2s ease",
+                  transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
                 }}
               >
-                <Text style={{ fontSize: 13 }}>{slice.label}</Text>
                 <Space size={10}>
-                  <Text strong style={{ fontFamily: MONO_FONT, color: slice.color }}>
+                  <span
+                    style={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: "50%",
+                      background: slice.color,
+                      display: "inline-block",
+                      boxShadow: isHovered ? `0 0 10px ${slice.color}` : "none",
+                      transition: "box-shadow 0.2s ease",
+                    }}
+                  />
+                  <Text style={{ fontSize: 13.5, color: isHovered ? "#ffffff" : "#d8dee9" }}>
+                    {slice.label}
+                  </Text>
+                </Space>
+                <Space size={12}>
+                  <Text strong style={{ fontFamily: MONO_FONT, fontSize: 14, color: slice.color }}>
                     {slice.value}
                   </Text>
                   <Text
                     type="secondary"
-                    style={{ fontFamily: MONO_FONT, fontSize: 12, minWidth: 44, textAlign: "right" }}
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: 12,
+                      minWidth: 46,
+                      textAlign: "right",
+                    }}
                   >
                     {slice.percent}%
                   </Text>
@@ -316,6 +431,7 @@ export default function DashboardKanban() {
 
   const renderLetterCard = (letter: LetterCard) => {
     const isWorking = letter.status === "В работе";
+    const accentColor = isWorking ? "#e11d38" : "#10b981";
     const statusColor =
       letter.status === "Закрыто"
         ? "success"
@@ -329,17 +445,17 @@ export default function DashboardKanban() {
         size="small"
         style={{
           marginBottom: 12,
-          borderTop: `2px solid ${isWorking ? "#e6192e" : "#10b981"}`,
+          borderLeft: `3px solid ${accentColor}`,
         }}
         title={
           <Space size={8}>
-            <FileTextOutlined style={{ color: isWorking ? "#e6192e" : "#10b981" }} />
+            <FileTextOutlined style={{ color: accentColor }} />
             <Text
               strong
               style={{
                 fontFamily: MONO_FONT,
                 fontSize: 13,
-                color: "#f0f2f5",
+                color: "#eceff4",
               }}
             >
               {letter.source_document}
@@ -352,12 +468,12 @@ export default function DashboardKanban() {
             value={letter.status}
             options={LETTER_STATUS_OPTIONS}
             loading={updatingDoc === letter.source_document}
-            style={{ width: 125 }}
+            style={{ width: 122 }}
             onChange={(val) => handleLetterStatusChange(letter.source_document, val)}
           />
         }
       >
-        <Space direction="vertical" size={8} style={{ width: "100%" }}>
+        <Space direction="vertical" size={10} style={{ width: "100%" }}>
           <Space wrap size={[6, 6]}>
             <Tag color={statusColor} style={{ marginRight: 0 }}>
               {letter.status}
@@ -368,8 +484,8 @@ export default function DashboardKanban() {
                   marginRight: 0,
                   fontFamily: MONO_FONT,
                   background: "rgba(255, 255, 255, 0.04)",
-                  borderColor: "#3a3e4d",
-                  color: "#e2e5ec",
+                  borderColor: "rgba(255, 255, 255, 0.12)",
+                  color: "#d8dee9",
                 }}
               >
                 БДУ: {letter.bdu_total}
@@ -380,9 +496,9 @@ export default function DashboardKanban() {
                 style={{
                   marginRight: 0,
                   fontFamily: MONO_FONT,
-                  background: "rgba(230, 25, 46, 0.12)",
-                  borderColor: "rgba(230, 25, 46, 0.55)",
-                  color: "#ff5c6c",
+                  background: "rgba(225, 29, 56, 0.12)",
+                  borderColor: "rgba(225, 29, 56, 0.4)",
+                  color: "#fb7185",
                 }}
               >
                 IOC: {letter.ioc_total}
@@ -394,9 +510,9 @@ export default function DashboardKanban() {
                 style={{
                   marginRight: 0,
                   fontFamily: MONO_FONT,
-                  background: "rgba(107, 114, 128, 0.16)",
-                  borderColor: "#6b7280",
-                  color: "#b4bac6",
+                  background: "rgba(100, 116, 139, 0.16)",
+                  borderColor: "rgba(100, 116, 139, 0.4)",
+                  color: "#cbd5e1",
                 }}
               >
                 Не акт.: {letter.bdu_not_relevant}
@@ -408,7 +524,7 @@ export default function DashboardKanban() {
             <Progress
               percent={letter.progress_percentage}
               size="small"
-              strokeColor={isWorking ? "#e6192e" : "#10b981"}
+              strokeColor={accentColor}
               trailColor="rgba(255, 255, 255, 0.07)"
               style={{ marginBottom: 0, flex: 1 }}
             />
@@ -423,20 +539,26 @@ export default function DashboardKanban() {
               justifyContent: "space-between",
               flexWrap: "wrap",
               gap: 8,
-              paddingTop: 6,
+              paddingTop: 8,
               borderTop: "1px solid rgba(255, 255, 255, 0.06)",
               fontSize: 12,
             }}
           >
-            <Space size={12} wrap>
+            <Space size={14} wrap>
               {letter.bdu_total > 0 && (
                 <Text type="secondary">
-                  БДУ отработано: {letter.bdu_closed + letter.bdu_not_relevant}/{letter.bdu_total}
+                  БДУ отработано:{" "}
+                  <Text style={{ fontFamily: MONO_FONT, color: "#d8dee9" }}>
+                    {letter.bdu_closed + letter.bdu_not_relevant}/{letter.bdu_total}
+                  </Text>
                 </Text>
               )}
               {letter.ioc_total > 0 && (
                 <Text type="secondary">
-                  IOC выгружено: {letter.ioc_done}/{letter.ioc_total}
+                  IOC выгружено:{" "}
+                  <Text style={{ fontFamily: MONO_FONT, color: "#d8dee9" }}>
+                    {letter.ioc_done}/{letter.ioc_total}
+                  </Text>
                 </Text>
               )}
             </Space>
@@ -481,29 +603,30 @@ export default function DashboardKanban() {
   const doneLettersCount = data?.letters.completed_or_closed.length ?? 0;
 
   return (
-    <Space direction="vertical" size="large" style={{ width: "100%" }}>
+    <Space direction="vertical" size={16} style={{ width: "100%" }}>
       <Row gutter={[16, 16]} align="stretch">
         <Col xs={24} xl={14}>
           <Card
             style={{ height: "100%" }}
             title={
-              <Space>
-                <SafetyCertificateOutlined style={{ color: "#e6192e" }} />
+              <Space size={8}>
+                <SafetyCertificateOutlined style={{ color: "#e11d38" }} />
                 <span>Статистика по БДУ в реестре</span>
               </Space>
             }
             extra={
-              <Tag
-                style={{
-                  marginRight: 0,
-                  background: "rgba(230, 25, 46, 0.14)",
-                  borderColor: "#e6192e",
-                  color: "#f0f2f5",
-                  fontFamily: MONO_FONT,
-                }}
-              >
-                ОТРАБОТАНО: {Math.round(bduStats.completion_percentage)}%
-              </Tag>
+              <div className="ar-status-pill">
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    background: bduStats.completion_percentage >= 100 ? "#10b981" : "#e11d38",
+                  }}
+                />
+                <span>Отработано</span>
+                <strong>{Math.round(bduStats.completion_percentage)}%</strong>
+              </div>
             }
           >
             <BduDonutChart stats={bduStats} />
@@ -515,19 +638,19 @@ export default function DashboardKanban() {
             <Card
               size="small"
               title={
-                <Space>
-                  <RadarChartOutlined style={{ color: "#e6192e" }} />
+                <Space size={8}>
+                  <RadarChartOutlined style={{ color: "#e11d38" }} />
                   <span>Индикаторы компрометации (IOC)</span>
                 </Space>
               }
               extra={
-                <Text strong style={{ fontSize: 22, fontFamily: MONO_FONT, color: "#f0f2f5" }}>
+                <Text strong style={{ fontSize: 22, fontFamily: MONO_FONT, color: "#eceff4" }}>
                   {iocStats.total}
                 </Text>
               }
             >
-              <Space direction="vertical" size={8} style={{ width: "100%" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+              <Space direction="vertical" size={10} style={{ width: "100%" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
                   <Text type="secondary">
                     Отработано:{" "}
                     <Text strong style={{ color: "#10b981", fontFamily: MONO_FONT }}>
@@ -536,14 +659,14 @@ export default function DashboardKanban() {
                   </Text>
                   <Text type="secondary">
                     В работе:{" "}
-                    <Text strong style={{ color: "#e6192e", fontFamily: MONO_FONT }}>
+                    <Text strong style={{ color: "#f42c47", fontFamily: MONO_FONT }}>
                       {iocStats.in_progress}
                     </Text>
                   </Text>
                 </div>
                 <Progress
                   percent={Math.round(iocStats.completion_percentage)}
-                  strokeColor="#e6192e"
+                  strokeColor="#e11d38"
                   trailColor="rgba(255, 255, 255, 0.07)"
                   size="small"
                   style={{ marginBottom: 0 }}
@@ -555,7 +678,7 @@ export default function DashboardKanban() {
               size="small"
               style={{ flex: 1 }}
               title={
-                <Space>
+                <Space size={8}>
                   <CheckCircleOutlined style={{ color: "#10b981" }} />
                   <span>Общий прогресс отработки</span>
                 </Space>
@@ -566,11 +689,11 @@ export default function DashboardKanban() {
                 </Text>
               }
             >
-              <Space direction="vertical" size={10} style={{ width: "100%" }}>
+              <Space direction="vertical" size={12} style={{ width: "100%" }}>
                 <Progress
                   percent={Math.round(progress.overall_percentage)}
                   status={progress.overall_percentage < 100 ? "active" : "success"}
-                  strokeColor={{ from: "#e6192e", to: "#10b981" }}
+                  strokeColor={{ from: "#e11d38", to: "#10b981" }}
                   trailColor="rgba(255, 255, 255, 0.07)"
                   style={{ marginBottom: 0 }}
                 />
@@ -580,12 +703,12 @@ export default function DashboardKanban() {
                     justifyContent: "space-between",
                     flexWrap: "wrap",
                     gap: 8,
-                    fontSize: 12,
+                    fontSize: 12.5,
                   }}
                 >
                   <Text type="secondary">
                     Записей (БДУ + IOC):{" "}
-                    <Text strong style={{ fontFamily: MONO_FONT, color: "#f0f2f5" }}>
+                    <Text strong style={{ fontFamily: MONO_FONT, color: "#eceff4" }}>
                       {progress.done_entities}/{progress.total_entities}
                     </Text>
                   </Text>
@@ -602,37 +725,60 @@ export default function DashboardKanban() {
         </Col>
       </Row>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
-        <Space size={8} wrap>
-          <Tag style={{ fontFamily: MONO_FONT }}>ВСЕГО ПИСЕМ: {progress.letters_total}</Tag>
-          <Tag color="error" style={{ fontFamily: MONO_FONT }}>
-            В РАБОТЕ: {progress.letters_in_progress}
-          </Tag>
-          <Tag
-            style={{
-              fontFamily: MONO_FONT,
-              background: "rgba(255, 255, 255, 0.05)",
-              borderColor: "#4b5060",
-              color: "#f0f2f5",
-            }}
-          >
-            ВЫПОЛНЕНО: {progress.letters_completed}
-          </Tag>
-          <Tag color="success" style={{ fontFamily: MONO_FONT }}>
-            ЗАКРЫТО: {progress.letters_closed}
-          </Tag>
-        </Space>
+      <div className="ar-toolbar-strip">
+        <div className="ar-metric-group">
+          <div className="ar-metric-item">
+            <span>Всего писем</span>
+            <strong>{progress.letters_total}</strong>
+          </div>
+          <span className="ar-metric-divider" />
+          <div className="ar-metric-item">
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: "#f42c47",
+              }}
+            />
+            <span>В работе</span>
+            <strong style={{ color: "#f42c47" }}>{progress.letters_in_progress}</strong>
+          </div>
+          <span className="ar-metric-divider" />
+          <div className="ar-metric-item">
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: "#94a3b8",
+              }}
+            />
+            <span>Выполнено</span>
+            <strong>{progress.letters_completed}</strong>
+          </div>
+          <span className="ar-metric-divider" />
+          <div className="ar-metric-item">
+            <span
+              style={{
+                width: 7,
+                height: 7,
+                borderRadius: "50%",
+                background: "#10b981",
+              }}
+            />
+            <span>Закрыто</span>
+            <strong style={{ color: "#10b981" }}>{progress.letters_closed}</strong>
+          </div>
+        </div>
 
-        <Button icon={<ReloadOutlined />} onClick={fetchDashboard} loading={loading}>
-          Обновить аналитику
+        <Button
+          size="small"
+          icon={<ReloadOutlined />}
+          onClick={fetchDashboard}
+          loading={loading}
+        >
+          Обновить
         </Button>
       </div>
 
@@ -640,17 +786,22 @@ export default function DashboardKanban() {
         <Col xs={24} lg={12}>
           <Card
             title={
-              <Space>
-                <ClockCircleOutlined style={{ color: "#e6192e" }} />
-                <span>Письма в работе ({inProgressLetters.length})</span>
+              <Space size={8}>
+                <ClockCircleOutlined style={{ color: "#e11d38" }} />
+                <span>Письма в работе</span>
+                <Tag
+                  style={{
+                    marginLeft: 2,
+                    fontFamily: MONO_FONT,
+                    background: "rgba(225, 29, 56, 0.14)",
+                    borderColor: "rgba(225, 29, 56, 0.35)",
+                    color: "#fb7185",
+                  }}
+                >
+                  {inProgressLetters.length}
+                </Tag>
               </Space>
             }
-            styles={{
-              header: {
-                background: "rgba(230, 25, 46, 0.08)",
-                borderBottom: "1px solid rgba(230, 25, 46, 0.3)",
-              },
-            }}
           >
             {inProgressLetters.length > 0 ? (
               inProgressLetters.map(renderLetterCard)
@@ -663,9 +814,20 @@ export default function DashboardKanban() {
         <Col xs={24} lg={12}>
           <Card
             title={
-              <Space>
+              <Space size={8}>
                 <CheckCircleOutlined style={{ color: "#10b981" }} />
-                <span>Выполненные и закрытые письма ({doneLettersCount})</span>
+                <span>Завершённые письма</span>
+                <Tag
+                  style={{
+                    marginLeft: 2,
+                    fontFamily: MONO_FONT,
+                    background: "rgba(16, 185, 129, 0.14)",
+                    borderColor: "rgba(16, 185, 129, 0.35)",
+                    color: "#34d399",
+                  }}
+                >
+                  {doneLettersCount}
+                </Tag>
               </Space>
             }
             extra={
@@ -676,12 +838,6 @@ export default function DashboardKanban() {
                 onChange={(val) => setDoneFilter(String(val))}
               />
             }
-            styles={{
-              header: {
-                background: "rgba(16, 185, 129, 0.08)",
-                borderBottom: "1px solid rgba(16, 185, 129, 0.3)",
-              },
-            }}
           >
             {filteredCompletedLetters.length > 0 ? (
               filteredCompletedLetters.map(renderLetterCard)
