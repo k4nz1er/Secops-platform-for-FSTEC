@@ -33,6 +33,8 @@ interface TaskResult {
   vulnerabilities_created?: number;
   iocs_created?: number;
   bdu_found?: string[];
+  duplicate_letter?: boolean;
+  bdu_skipped?: number;
 }
 
 interface UploadTaskItem {
@@ -52,8 +54,8 @@ const DOC_TYPE_OPTIONS: { value: DocType; label: string }[] = [
 ];
 
 const DOC_TYPE_HINTS: Record<DocType, string> = {
-  bdu: "Парсер извлечёт номер письма, БДУ/CVE и описания. В реестр IOC ничего не добавится.",
-  ioc: "Парсер извлечёт хэши, IP, домены и URL. Записи уязвимостей и задачи на канбане создаваться не будут.",
+  bdu: "Имя файла используется как номер и дата письма (с припиской «Письмо ФСТЭК»). Дубли писем и БДУ пропускаются автоматически.",
+  ioc: "Парсер извлечёт хэши, IP, домены и URL. Записи уязвимостей создаваться не будут.",
   auto: "Комбинированный режим: извлекает уязвимости БДУ и явные индикаторы компрометации.",
 };
 
@@ -96,7 +98,11 @@ export default function DocumentUpload() {
           delete timersRef.current[taskId];
 
           if (state === "SUCCESS") {
-            message.success(`Документ обработан (задача ${taskId.slice(0, 8)})`);
+            if (result?.duplicate_letter) {
+              message.warning(`Письмо «${result.source_document || taskId.slice(0, 8)}» уже есть в базе — пропущено`);
+            } else {
+              message.success(`Документ обработан (задача ${taskId.slice(0, 8)})`);
+            }
           } else {
             message.error(`Ошибка обработки документа (задача ${taskId.slice(0, 8)})`);
           }
@@ -205,20 +211,26 @@ export default function DocumentUpload() {
       render: renderStateTag,
     },
     {
-      title: "Номер документа",
+      title: "Письмо",
       key: "source_document",
       render: (_, record) => record.result?.source_document || "—",
     },
     {
-      title: "Создано записей",
+      title: "Результат",
       key: "created",
-      width: 230,
+      width: 280,
       render: (_, record) => {
         if (record.state !== "SUCCESS" || !record.result) return "—";
         return (
-          <Space>
+          <Space wrap size={[4, 4]}>
+            {record.result.duplicate_letter && (
+              <Tag color="warning">Письмо уже в базе</Tag>
+            )}
             <Tag color="blue">Уязвимостей: {record.result.vulnerabilities_created ?? 0}</Tag>
             <Tag color="volcano">IOC: {record.result.iocs_created ?? 0}</Tag>
+            {(record.result.bdu_skipped ?? 0) > 0 && (
+              <Tag color="default">Пропущено БДУ: {record.result.bdu_skipped}</Tag>
+            )}
           </Space>
         );
       },
@@ -285,7 +297,7 @@ export default function DocumentUpload() {
             Перетащите файлы сюда или нажмите для выбора
           </p>
           <p className="ant-upload-hint">
-            Поддерживаются PDF (включая сканы с OCR), DOCX, DOC, RTF, TXT, EML и MSG.
+            Указывайте номер и дату письма в имени файла (например, № 9924 от 05.11.2026.pdf).
           </p>
         </Dragger>
       </Card>

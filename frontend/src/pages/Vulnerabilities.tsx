@@ -67,13 +67,15 @@ const NOT_RELEVANT_TEXT = "Не актуально (ПО не используе
 const NOT_RELEVANT_RE =
   /(не\s*актуал|не\s*примен|не\s*использует|не\s*установл|отсутств|нет\s+по|(?:^|\s)н\/а(?:$|\s|[.,;]))/i;
 
-const isNotRelevant = (actionTaken: string) => NOT_RELEVANT_RE.test(actionTaken || "");
+const isNotRelevant = (actionTaken?: string | null) =>
+  NOT_RELEVANT_RE.test(actionTaken || "");
 
 const TOTAL_COLUMNS = 7;
 
 export default function Vulnerabilities() {
   const [items, setItems] = useState<VulnerabilityItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
   const [documentFilter, setDocumentFilter] = useState<string | undefined>();
   const [searchQuery, setSearchQuery] = useState("");
@@ -81,6 +83,7 @@ export default function Vulnerabilities() {
   const [editingItem, setEditingItem] = useState<VulnerabilityItem | null>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
+  const watchedActionTaken = Form.useWatch("action_taken", form);
 
   const fetchVulnerabilities = async () => {
     setLoading(true);
@@ -165,21 +168,33 @@ export default function Vulnerabilities() {
     }
   };
 
-  const handleMarkNotRelevant = async (record: VulnerabilityItem) => {
+  const handleToggleNotRelevant = async (record: VulnerabilityItem) => {
+    if (togglingId === record.id) return;
+    const currentlyNotRel = isNotRelevant(record.action_taken);
+    setTogglingId(record.id);
+
     try {
+      const payload = currentlyNotRel
+        ? { status: "В работе", action_taken: "" }
+        : { status: "Выполнена", action_taken: NOT_RELEVANT_TEXT };
+
       const response = await apiClient.patch<VulnerabilityItem>(
         `/vulnerabilities/${record.id}`,
-        {
-          status: "Выполнена",
-          action_taken: NOT_RELEVANT_TEXT,
-        }
+        payload
       );
       setItems((prev) =>
         prev.map((item) => (item.id === record.id ? response.data : item))
       );
-      message.success(`${record.bdu || "Запись"} помечена как не актуальная`);
+
+      if (currentlyNotRel) {
+        message.info(`${record.bdu || "Запись"}: отметка «Не актуально» снята`);
+      } else {
+        message.success(`${record.bdu || "Запись"} помечена как не актуальная`);
+      }
     } catch {
       message.error("Ошибка при обновлении записи");
+    } finally {
+      setTogglingId(null);
     }
   };
 
@@ -267,15 +282,18 @@ export default function Vulnerabilities() {
               colSpan: TOTAL_COLUMNS,
               style: {
                 textAlign: "left",
-                background: "rgba(230, 25, 46, 0.08)",
+                background: "rgba(225, 29, 56, 0.08)",
                 borderTop: "2px solid #e11d38",
-                borderBottom: "1px solid rgba(230, 25, 46, 0.3)",
+                borderBottom: "1px solid rgba(225, 29, 56, 0.3)",
                 padding: "9px 14px",
               },
             }
           : {},
       render: (_val, record) => {
         if (record.isGroupHeader) {
+          const headerTitle = /^письмо\b/i.test(record.source_document)
+            ? record.source_document
+            : `Письмо: ${record.source_document}`;
           return (
             <div
               style={{
@@ -291,20 +309,21 @@ export default function Vulnerabilities() {
                 <Text
                   strong
                   style={{
-                    color: "#f0f2f5",
-                    letterSpacing: "0.05em",
+                    color: "#eceff4",
+                    letterSpacing: "0.02em",
                     fontFamily: "var(--ar-font-mono)",
                   }}
                 >
-                  ПИСЬМО: {record.source_document}
+                  {headerTitle}
                 </Text>
               </Space>
               <Tag
                 style={{
                   marginRight: 0,
-                  background: "rgba(230, 25, 46, 0.14)",
-                  borderColor: "#e11d38",
-                  color: "#f0f2f5",
+                  fontFamily: "var(--ar-font-mono)",
+                  background: "rgba(225, 29, 56, 0.14)",
+                  borderColor: "rgba(225, 29, 56, 0.45)",
+                  color: "#eceff4",
                 }}
               >
                 ЗАПИСЕЙ: {record.count}
@@ -328,8 +347,8 @@ export default function Vulnerabilities() {
               fontFamily: "var(--ar-font-mono)",
               marginRight: 0,
               background: "rgba(255, 255, 255, 0.05)",
-              borderColor: "#3a3e4d",
-              color: "#f0f2f5",
+              borderColor: "rgba(255, 255, 255, 0.14)",
+              color: "#eceff4",
             }}
           >
             {record.bdu || "—"}
@@ -357,9 +376,9 @@ export default function Vulnerabilities() {
                 style={{
                   fontFamily: "var(--ar-font-mono)",
                   marginRight: 0,
-                  background: "rgba(230, 25, 46, 0.12)",
-                  borderColor: "rgba(230, 25, 46, 0.5)",
-                  color: "#ff6b78",
+                  background: "rgba(225, 29, 56, 0.12)",
+                  borderColor: "rgba(225, 29, 56, 0.45)",
+                  color: "#fb7185",
                 }}
               >
                 {cve}
@@ -410,9 +429,9 @@ export default function Vulnerabilities() {
                 icon={<StopOutlined />}
                 style={{
                   marginRight: 0,
-                  background: "rgba(107, 114, 128, 0.16)",
-                  borderColor: "#6b7280",
-                  color: "#c2c7d1",
+                  background: "rgba(100, 116, 139, 0.16)",
+                  borderColor: "rgba(100, 116, 139, 0.45)",
+                  color: "#cbd5e1",
                 }}
               >
                 Не актуально
@@ -449,29 +468,35 @@ export default function Vulnerabilities() {
     {
       title: "",
       key: "actions",
-      width: 112,
+      width: 116,
       align: "right",
       onCell: hideIfGroupHeader,
       render: (_val, record) => {
         if (record.isGroupHeader) return null;
         const alreadyNotRel = isNotRelevant(record.action_taken);
         return (
-          <Space size={2}>
+          <Space size={4}>
             <Tooltip
               title={
                 alreadyNotRel
-                  ? "Отмечено как не актуальная"
+                  ? "Снять отметку «Не актуально» (вернуть в работу)"
                   : "Пометить как не актуальную"
               }
             >
               <Button
                 type="text"
                 size="small"
+                loading={togglingId === record.id}
+                aria-pressed={alreadyNotRel}
                 icon={<StopOutlined />}
                 style={{
-                  color: alreadyNotRel ? "#e11d38" : "rgba(255, 255, 255, 0.5)",
+                  color: alreadyNotRel ? "#f42c47" : "rgba(255, 255, 255, 0.5)",
+                  background: alreadyNotRel ? "rgba(225, 29, 56, 0.16)" : "transparent",
+                  border: alreadyNotRel
+                    ? "1px solid rgba(225, 29, 56, 0.45)"
+                    : "1px solid transparent",
                 }}
-                onClick={() => handleMarkNotRelevant(record)}
+                onClick={() => handleToggleNotRelevant(record)}
               />
             </Tooltip>
             <Tooltip title="Редактировать">
@@ -496,6 +521,8 @@ export default function Vulnerabilities() {
     },
   ];
 
+  const modalIsNotRel = isNotRelevant(watchedActionTaken);
+
   return (
     <Card
       title="Реестр уязвимостей и отчётность"
@@ -517,7 +544,7 @@ export default function Vulnerabilities() {
               options={uniqueDocuments.map((doc) => ({ value: doc, label: doc }))}
               value={documentFilter}
               onChange={setDocumentFilter}
-              style={{ width: 200 }}
+              style={{ width: 240 }}
             />
           )}
           <Select
@@ -566,7 +593,7 @@ export default function Vulnerabilities() {
       >
         <Form form={form} layout="vertical">
           <Form.Item name="source_document" label="Номер письма">
-            <Input placeholder="Например, № 240/24/1234" />
+            <Input placeholder="Например, Письмо ФСТЭК № 9924 от 05.11.2026" />
           </Form.Item>
           <Space style={{ display: "flex" }} size="middle">
             <Form.Item name="bdu" label="БДУ" style={{ flex: 1 }}>
@@ -591,15 +618,16 @@ export default function Vulnerabilities() {
                   type="link"
                   size="small"
                   icon={<StopOutlined />}
-                  style={{ padding: 0, color: "#e11d38" }}
+                  style={{ padding: 0, color: modalIsNotRel ? "#8b94a6" : "#e11d38" }}
                   onClick={() =>
-                    form.setFieldsValue({
-                      action_taken: NOT_RELEVANT_TEXT,
-                      status: "Выполнена",
-                    })
+                    form.setFieldsValue(
+                      modalIsNotRel
+                        ? { action_taken: "", status: "В работе" }
+                        : { action_taken: NOT_RELEVANT_TEXT, status: "Выполнена" }
+                    )
                   }
                 >
-                  Пометить «Не актуально»
+                  {modalIsNotRel ? "Снять «Не актуально»" : "Пометить «Не актуально»"}
                 </Button>
               </Space>
             }
